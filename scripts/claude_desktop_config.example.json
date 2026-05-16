@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "isaac": {
+      "command": "bash",
+      "args": [
+        "-lc",
+        "cd /home/koen/workspaces/lerobot-isaac-training && pixi shell -e full --as-is && cd /home/koen/workspaces/isaac-mcp && pixi run server"
+      ]
+    }
+  }
+}
