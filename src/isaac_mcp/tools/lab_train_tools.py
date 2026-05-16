@@ -147,6 +147,7 @@ def train_start(
     num_envs: int = 4096,
     max_iterations: int = 1500,
     headless: bool = True,
+    device: str = "cuda:0",
     extra_args: list[str] | tuple[str, ...] = (),
 ) -> OperationResult:
     """
@@ -160,6 +161,7 @@ def train_start(
         num_envs: Number of parallel environments (default 4096).
         max_iterations: Training iterations (default 1500).
         headless: Run headless (default True).
+        device: Compute device, e.g. 'cuda:0' or 'cpu' (default 'cuda:0').
         extra_args: Additional CLI args (allowlist-filtered).
 
     Returns:
@@ -173,6 +175,10 @@ def train_start(
 
     # Validate algo
     if (err := _validate_algo(algo)) is not None:
+        return err
+
+    # Validate device
+    if (err := _validate_device(device)) is not None:
         return err
 
     # Validate extra_args
@@ -220,6 +226,7 @@ def train_start(
             "cmd": job.cmd,
             "task": task,
             "algo": algo,
+            "device": device,
         }
     )
 
@@ -299,6 +306,7 @@ def play_start(
     checkpoint: str,
     num_envs: int = 32,
     headless: bool = True,
+    device: str = "cuda:0",
 ) -> OperationResult:
     """
     Launch an Isaac Lab play.py subprocess to run a trained policy.
@@ -309,6 +317,7 @@ def play_start(
         checkpoint: Path to checkpoint file.
         num_envs: Number of parallel environments (default 32).
         headless: Run headless (default True).
+        device: Compute device, e.g. 'cuda:0' or 'cpu' (default 'cuda:0').
 
     Returns:
         OperationResult with job_id and log_path.
@@ -319,6 +328,10 @@ def play_start(
         return error_result(exc.message, error_code=exc.error_code, suggestions=exc.suggestions)
 
     if (err := _validate_algo(algo)) is not None:
+        return err
+
+    # Validate device
+    if (err := _validate_device(device)) is not None:
         return err
 
     if not checkpoint:
@@ -364,6 +377,7 @@ def play_start(
             "task": task,
             "algo": algo,
             "checkpoint": checkpoint,
+            "device": device,
         }
     )
 

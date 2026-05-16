@@ -67,6 +67,14 @@ def get_tools() -> list[MCPTool]:
                         "description": "Run headless (default true).",
                         "default": True,
                     },
+                    "device": {
+                        "type": "string",
+                        "description": (
+                            "Compute device for training, e.g. 'cuda:0' or 'cpu' "
+                            "(default 'cuda:0'). Must match cuda:<N> or 'cpu'."
+                        ),
+                        "default": "cuda:0",
+                    },
                     "extra_args": {
                         "type": "array",
                         "description": (
@@ -166,6 +174,14 @@ def get_tools() -> list[MCPTool]:
                         "type": "boolean",
                         "description": "Run headless (default true).",
                         "default": True,
+                    },
+                    "device": {
+                        "type": "string",
+                        "description": (
+                            "Compute device for inference, e.g. 'cuda:0' or 'cpu' "
+                            "(default 'cuda:0'). Must match cuda:<N> or 'cpu'."
+                        ),
+                        "default": "cuda:0",
                     },
                 },
                 "required": ["task", "algo", "checkpoint"],

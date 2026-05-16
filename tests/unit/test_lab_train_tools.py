@@ -3,11 +3,14 @@ Unit tests for tools/lab_train_tools.py
 
 Tests per tool:
 - train_start: happy path, bad algo, bad extra_args, runtime locked (in_process), bad task
+- train_start: bad device (invalid device string)
 - train_status: happy path, unknown job_id
 - train_stop: happy path, unknown job_id
 - train_list: empty, with jobs
 - play_start: happy path, bad algo, locked, bad task, empty checkpoint
+- play_start: bad device
 - tb_metrics: happy path (mock TB), no event file, unknown job
+- _validate_device: valid/invalid devices
 """
 
 from __future__ import annotations
@@ -47,6 +50,49 @@ def mock_lock_free():
 
 
 # ---------------------------------------------------------------------------
+# _validate_device
+# ---------------------------------------------------------------------------
+
+
+class TestValidateDevice:
+    def test_valid_cuda0(self):
+        from isaac_mcp.tools.lab_train_tools import _validate_device
+
+        assert _validate_device("cuda:0") is None
+
+    def test_valid_cuda1(self):
+        from isaac_mcp.tools.lab_train_tools import _validate_device
+
+        assert _validate_device("cuda:1") is None
+
+    def test_valid_cpu(self):
+        from isaac_mcp.tools.lab_train_tools import _validate_device
+
+        assert _validate_device("cpu") is None
+
+    def test_invalid_gpu_no_index(self):
+        from isaac_mcp.tools.lab_train_tools import _validate_device
+
+        result = _validate_device("cuda")
+        assert result is not None
+        assert result.error_code == ErrorCodes.INVALID_PARAMETER
+
+    def test_invalid_random_string(self):
+        from isaac_mcp.tools.lab_train_tools import _validate_device
+
+        result = _validate_device("GPU:0")
+        assert result is not None
+        assert result.error_code == ErrorCodes.INVALID_PARAMETER
+
+    def test_invalid_empty(self):
+        from isaac_mcp.tools.lab_train_tools import _validate_device
+
+        result = _validate_device("")
+        assert result is not None
+        assert result.error_code == ErrorCodes.INVALID_PARAMETER
+
+
+# ---------------------------------------------------------------------------
 # train_start
 # ---------------------------------------------------------------------------
 
@@ -69,6 +115,7 @@ class TestTrainStart:
         result = train_start(task="Isaac-Cartpole-v0", algo="rsl_rl")
         assert result.success is True
         assert result.data["job_id"] == "abc-123"
+        assert result.data["device"] == "cuda:0"
 
     def test_bad_task_name(self, mock_trainer, mock_lock_free):
         from isaac_mcp.tools.lab_train_tools import train_start
@@ -83,6 +130,31 @@ class TestTrainStart:
         result = train_start(task="Isaac-Cartpole-v0", algo="invalid_algo")
         assert result.success is False
         assert result.error_code == ErrorCodes.INVALID_PARAMETER
+
+    def test_bad_device(self, mock_trainer, mock_lock_free):
+        from isaac_mcp.tools.lab_train_tools import train_start
+
+        result = train_start(task="Isaac-Cartpole-v0", algo="rsl_rl", device="bad_device")
+        assert result.success is False
+        assert result.error_code == ErrorCodes.INVALID_PARAMETER
+
+    def test_device_cpu_accepted(self, mock_trainer, mock_lock_free):
+        from pathlib import Path
+
+        from isaac_mcp.bridge.trainer_proc import TrainerJob
+
+        fake_job = MagicMock(spec=TrainerJob)
+        fake_job.job_id = "cpu-job"
+        fake_job.pid = 55
+        fake_job.log_dir = Path("/tmp/cpu-job")
+        fake_job.cmd = []
+        mock_trainer.start_train.return_value = fake_job
+
+        from isaac_mcp.tools.lab_train_tools import train_start
+
+        result = train_start(task="Isaac-Cartpole-v0", algo="rsl_rl", device="cpu")
+        assert result.success is True
+        assert result.data["device"] == "cpu"
 
     def test_extra_args_unknown_flag_rejected(self, mock_trainer, mock_lock_free):
         from isaac_mcp.tools.lab_train_tools import train_start
@@ -151,6 +223,15 @@ class TestTrainStart:
         assert result.success is False
         assert result.error_code == ErrorCodes.TRAIN_PROC_FAILED
 
+    def test_unexpected_exception(self, mock_trainer, mock_lock_free):
+        mock_trainer.start_train.side_effect = RuntimeError("unexpected crash")
+
+        from isaac_mcp.tools.lab_train_tools import train_start
+
+        result = train_start(task="Isaac-Cartpole-v0", algo="rsl_rl")
+        assert result.success is False
+        assert result.error_code == ErrorCodes.TRAIN_PROC_FAILED
+
 
 # ---------------------------------------------------------------------------
 # train_status
@@ -184,6 +265,15 @@ class TestTrainStatus:
         result = train_status("no-such-job")
         assert result.success is False
         assert result.error_code == ErrorCodes.TRAIN_PROC_NOT_FOUND
+
+    def test_unexpected_error(self, mock_trainer):
+        mock_trainer.status.side_effect = RuntimeError("crash")
+
+        from isaac_mcp.tools.lab_train_tools import train_status
+
+        result = train_status("abc")
+        assert result.success is False
+        assert result.error_code == ErrorCodes.UNKNOWN_ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -228,6 +318,15 @@ class TestTrainStop:
         result = train_stop("no-such-job")
         assert result.success is False
         assert result.error_code == ErrorCodes.TRAIN_PROC_NOT_FOUND
+
+    def test_unexpected_error(self, mock_trainer):
+        mock_trainer.stop.side_effect = RuntimeError("crash")
+
+        from isaac_mcp.tools.lab_train_tools import train_stop
+
+        result = train_stop("abc")
+        assert result.success is False
+        assert result.error_code == ErrorCodes.UNKNOWN_ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -294,6 +393,7 @@ class TestPlayStart:
         )
         assert result.success is True
         assert result.data["job_id"] == "play-123"
+        assert result.data["device"] == "cuda:0"
 
     def test_bad_task_name(self, mock_trainer, mock_lock_free):
         from isaac_mcp.tools.lab_train_tools import play_start
@@ -306,6 +406,18 @@ class TestPlayStart:
         from isaac_mcp.tools.lab_train_tools import play_start
 
         result = play_start(task="Isaac-Cartpole-v0", algo="unknown", checkpoint="/ckpt.pt")
+        assert result.success is False
+        assert result.error_code == ErrorCodes.INVALID_PARAMETER
+
+    def test_bad_device(self, mock_trainer, mock_lock_free):
+        from isaac_mcp.tools.lab_train_tools import play_start
+
+        result = play_start(
+            task="Isaac-Cartpole-v0",
+            algo="rsl_rl",
+            checkpoint="/ckpt.pt",
+            device="baddevice",
+        )
         assert result.success is False
         assert result.error_code == ErrorCodes.INVALID_PARAMETER
 
@@ -331,6 +443,15 @@ class TestPlayStart:
 
         assert result.success is False
         assert result.error_code == ErrorCodes.RUNTIME_LOCKED
+
+    def test_unexpected_exception(self, mock_trainer, mock_lock_free):
+        mock_trainer.start_play.side_effect = RuntimeError("crash")
+
+        from isaac_mcp.tools.lab_train_tools import play_start
+
+        result = play_start(task="Isaac-Cartpole-v0", algo="rsl_rl", checkpoint="/ckpt.pt")
+        assert result.success is False
+        assert result.error_code == ErrorCodes.TRAIN_PROC_FAILED
 
 
 # ---------------------------------------------------------------------------
@@ -407,3 +528,13 @@ class TestTbMetrics:
         # Verify scrape_scalars was called with the tag filter
         mock_scrape.assert_called_once_with(event_file, tags=["Train/Reward"], max_points=200)
         assert result.success is True
+
+    def test_unexpected_error(self, mock_trainer):
+        mock_trainer._jobs = MagicMock()
+        mock_trainer._jobs.get.side_effect = RuntimeError("crash")
+
+        from isaac_mcp.tools.lab_train_tools import tb_metrics
+
+        result = tb_metrics("job-1")
+        assert result.success is False
+        assert result.error_code == ErrorCodes.UNKNOWN_ERROR
