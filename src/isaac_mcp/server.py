@@ -1,22 +1,61 @@
-# P1 STUB — to be replaced in Phase 2
 """
-isaac-mcp server entry point — Phase 1 stub.
+Isaac MCP Server entry point.
 
-This file is a placeholder so that the `isaac-mcp-server` console-script
-entry point resolves and the Phase 1 acceptance gate passes.
+This module provides the `main()` function referenced by pyproject.toml's
+`isaac-mcp-server` console-script entry point.
 
-Phase 2 will overwrite this file with the full IsaacMCPServer implementation.
+All logging goes to stderr. stdout is reserved exclusively for MCP JSON-RPC
+messages (stdio transport). Never print() to stdout except inside the server loop.
 """
 
+import argparse
+import logging
 import sys
 
 
 def main() -> None:
-    """Phase 1 stub entry point. Prints usage and exits 0."""
-    print("isaac-mcp-server v0.1.0 — stub (Phase 1)", file=sys.stderr)
-    print("isaac-mcp-server: Phase 2 will replace this stub with the full MCP server.")
-    print("Usage: isaac-mcp-server  (reads JSON-RPC 2.0 messages on stdin, writes on stdout)")
-    sys.exit(0)
+    """
+    Main entry point for the isaac-mcp-server console script.
+
+    Starts the MCP server in stdio mode (JSON-RPC 2.0 over stdin/stdout).
+    Pass --help to print usage and exit without starting the server.
+    """
+    parser = argparse.ArgumentParser(
+        prog="isaac-mcp-server",
+        description=(
+            "isaac-mcp v0.1.0 — MCP server for NVIDIA Isaac Sim 6.0 + Isaac Lab v3.0.\n"
+            "\n"
+            "Reads JSON-RPC 2.0 messages from stdin, writes responses to stdout.\n"
+            "All logging is written to stderr.\n"
+            "\n"
+            "Prerequisites:\n"
+            "  Activate the lerobot-isaac-training pixi env first so that\n"
+            "  isaacsim and isaaclab are importable:\n"
+            "    cd ~/workspaces/lerobot-isaac-training && pixi shell -e full\n"
+            "  Then in the same shell:\n"
+            "    cd ~/workspaces/isaac-mcp && pixi run server\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version="isaac-mcp-server 0.1.0",
+    )
+    # parse_known_args so the MCP client can pass extra flags without crashing
+    args, _unknown = parser.parse_known_args()
+
+    # Configure logging to stderr — NEVER stdout (reserved for JSON-RPC)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        stream=sys.stderr,
+    )
+
+    from isaac_mcp.mcp_protocol.server.server import IsaacMCPServer
+
+    server = IsaacMCPServer()
+    server.run()
 
 
 if __name__ == "__main__":
