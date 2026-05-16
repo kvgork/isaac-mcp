@@ -18,6 +18,68 @@ _TASK_NAME_RE = re.compile(r"^[\w][\w-]*-v\d+$")
 # Allowed omniverse:// prefix for USD paths
 _OMNIVERSE_PREFIX = "omniverse://"
 
+# Valid light types
+_VALID_LIGHT_TYPES = frozenset({"Distant", "Sphere", "Disk", "Rect", "Cylinder", "Dome"})
+
+# Valid material types
+_VALID_MATERIAL_TYPES = frozenset({"OmniPBR", "OmniGlass", "UsdPreviewSurface"})
+
+# Valid robot types (static allowlist)
+_VALID_ROBOT_TYPES = frozenset(
+    {
+        "franka",
+        "jetbot",
+        "carter",
+        "g1",
+        "go1",
+        "unitree_h1",
+        "unitree_a1",
+        "ur5",
+        "ur10",
+        "ur10e",
+        "kinova",
+        "anymal_b",
+        "anymal_c",
+        "ridgeback_franka",
+    }
+)
+
+# OmniGraph node types — allowlist to prevent script-runner nodes
+_VALID_GRAPH_NODE_TYPES = frozenset(
+    {
+        "omni.graph.action.OnPlaybackTick",
+        "omni.graph.action.OnImpulseEvent",
+        "omni.graph.action.OnTick",
+        "omni.graph.nodes.ConstantDouble",
+        "omni.graph.nodes.ConstantFloat",
+        "omni.graph.nodes.ConstantInt",
+        "omni.graph.nodes.ConstantString",
+        "omni.graph.nodes.ConstantToken",
+        "omni.graph.nodes.Add",
+        "omni.graph.nodes.Subtract",
+        "omni.graph.nodes.Multiply",
+        "omni.graph.nodes.Divide",
+        "omni.graph.nodes.Counter",
+        "omni.graph.nodes.SetPrimActive",
+        "omni.graph.nodes.ReadPrimAttribute",
+        "omni.graph.nodes.WritePrimAttribute",
+        "omni.graph.nodes.MakeArray",
+        "omni.graph.nodes.ArrayIndex",
+        "omni.graph.nodes.AppendPath",
+        "omni.graph.nodes.GetRelativePath",
+        "isaacsim.core.nodes.ArticulationController",
+        "isaacsim.core.nodes.GetPrimLocalToWorldTransform",
+        "isaacsim.core.nodes.SetPrimLocalToWorldTransform",
+        "isaacsim.core.nodes.IsaacReadSimulationTime",
+        "isaacsim.core.nodes.IsaacSimulationGate",
+        "isaacsim.ros2.bridge.ROS2PublishTransformTree",
+        "isaacsim.ros2.bridge.ROS2PublishJointState",
+        "isaacsim.ros2.bridge.ROS2SubscribeJointState",
+        "isaacsim.ros2.bridge.ROS2Context",
+        "isaacsim.ros2.bridge.ROS2PublishClock",
+    }
+)
+
 
 def validate_positive(value: float, name: str) -> float:
     """
@@ -263,3 +325,173 @@ def validate_task_name(name: str) -> str:
             ],
         )
     return name
+
+
+def validate_light_type(light_type: str) -> str:
+    """
+    Validate a UsdLux light type.
+
+    Args:
+        light_type: Light type string. Must be one of:
+            Distant, Sphere, Disk, Rect, Cylinder, Dome.
+
+    Returns:
+        The light_type unchanged if valid.
+
+    Raises:
+        IsaacMCPError: If the type is not in the allowlist (error_code=LIGHT_TYPE_INVALID).
+    """
+    if light_type not in _VALID_LIGHT_TYPES:
+        raise IsaacMCPError(
+            message=(
+                f"Invalid light_type '{light_type}'. "
+                f"Must be one of: {sorted(_VALID_LIGHT_TYPES)}"
+            ),
+            error_code=ErrorCodes.LIGHT_TYPE_INVALID,
+            suggestions=[f"Use one of: {', '.join(sorted(_VALID_LIGHT_TYPES))}"],
+        )
+    return light_type
+
+
+def validate_material_type(material_type: str) -> str:
+    """
+    Validate a USD material type.
+
+    Args:
+        material_type: Material type string. Must be one of:
+            OmniPBR, OmniGlass, UsdPreviewSurface.
+
+    Returns:
+        The material_type unchanged if valid.
+
+    Raises:
+        IsaacMCPError: If the type is not in the allowlist (error_code=MATERIAL_TYPE_INVALID).
+    """
+    if material_type not in _VALID_MATERIAL_TYPES:
+        raise IsaacMCPError(
+            message=(
+                f"Invalid material_type '{material_type}'. "
+                f"Must be one of: {sorted(_VALID_MATERIAL_TYPES)}"
+            ),
+            error_code=ErrorCodes.MATERIAL_TYPE_INVALID,
+            suggestions=[f"Use one of: {', '.join(sorted(_VALID_MATERIAL_TYPES))}"],
+        )
+    return material_type
+
+
+def validate_robot_type(robot_type: str) -> str:
+    """
+    Validate a robot type against the static allowlist.
+
+    Args:
+        robot_type: Robot type string (e.g. 'franka', 'jetbot').
+
+    Returns:
+        The robot_type unchanged if valid.
+
+    Raises:
+        IsaacMCPError: If the type is not in the allowlist (error_code=ROBOT_TYPE_INVALID).
+    """
+    if robot_type not in _VALID_ROBOT_TYPES:
+        raise IsaacMCPError(
+            message=(
+                f"Invalid robot_type '{robot_type}'. "
+                f"Must be one of: {sorted(_VALID_ROBOT_TYPES)}"
+            ),
+            error_code=ErrorCodes.ROBOT_TYPE_INVALID,
+            suggestions=[
+                f"Use one of: {', '.join(sorted(_VALID_ROBOT_TYPES))}",
+                "Call isaac_sim__list_available_robots for the full list",
+            ],
+        )
+    return robot_type
+
+
+def validate_graph_node_type(node_type: str) -> str:
+    """
+    Validate an OmniGraph node type against the security allowlist.
+
+    Blocks arbitrary node types, especially script-runner nodes that could
+    execute arbitrary Python (e.g. OnScriptingEvent).
+
+    Args:
+        node_type: OmniGraph node type string.
+
+    Returns:
+        The node_type unchanged if valid.
+
+    Raises:
+        IsaacMCPError: If the type is not in the allowlist (error_code=GRAPH_INVALID).
+    """
+    if node_type not in _VALID_GRAPH_NODE_TYPES:
+        raise IsaacMCPError(
+            message=(
+                f"Graph node type '{node_type}' is not in the allowed list. "
+                "Script-runner nodes (OnScriptingEvent, etc.) are blocked for security."
+            ),
+            error_code=ErrorCodes.GRAPH_INVALID,
+            suggestions=[
+                "Use a known OmniGraph node type from the allowlist",
+                "Common types: omni.graph.action.OnPlaybackTick, "
+                "isaacsim.core.nodes.ArticulationController",
+            ],
+        )
+    return node_type
+
+
+def validate_safe_file_path(path: str, param_name: str = "path") -> str:
+    """
+    Validate a filesystem path for safe use (no traversal, must be absolute).
+
+    Allowlisted prefixes: $HOME, /tmp, $ISAAC_ASSETS_ROOT (env var).
+
+    Args:
+        path: Filesystem path to validate.
+        param_name: Parameter name for error messages.
+
+    Returns:
+        The path unchanged if valid.
+
+    Raises:
+        IsaacMCPError: If path is unsafe (error_code=INVALID_PARAMETER).
+    """
+    import os  # noqa: PLC0415
+
+    if not path:
+        raise IsaacMCPError(
+            message=f"Parameter '{param_name}' must not be empty",
+            error_code=ErrorCodes.INVALID_PARAMETER,
+            suggestions=["Provide an absolute file path"],
+        )
+    if not path.startswith("/"):
+        raise IsaacMCPError(
+            message=f"Parameter '{param_name}' must be an absolute path, got: '{path}'",
+            error_code=ErrorCodes.INVALID_PARAMETER,
+            suggestions=["Use an absolute path starting with '/'"],
+        )
+    if ".." in path:
+        raise IsaacMCPError(
+            message=f"Parameter '{param_name}' must not contain '..': '{path}'",
+            error_code=ErrorCodes.INVALID_PARAMETER,
+            suggestions=["Use a direct absolute path without parent references"],
+        )
+
+    home = os.path.expanduser("~")
+    assets_root = os.environ.get("ISAAC_ASSETS_ROOT", "")
+    allowed_prefixes = [home, "/tmp"]
+    if assets_root:
+        allowed_prefixes.append(assets_root)
+
+    if not any(path.startswith(prefix) for prefix in allowed_prefixes):
+        raise IsaacMCPError(
+            message=(
+                f"Parameter '{param_name}' path '{path}' is outside the allowed directories. "
+                f"Allowed: {allowed_prefixes}"
+            ),
+            error_code=ErrorCodes.INVALID_PARAMETER,
+            suggestions=[
+                f"Place files under your home directory ({home}) or /tmp",
+                "Set ISAAC_ASSETS_ROOT env var to allow additional directories",
+            ],
+        )
+    return path

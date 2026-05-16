@@ -55,12 +55,12 @@ class TestInitialize:
 
 
 class TestToolsList:
-    def test_tools_list_returns_30_tools(self, server: IsaacMCPServer) -> None:
-        """P3+P4: tools/list returns exactly 30 tools (18 sim + 12 lab)."""
+    def test_tools_list_returns_58_tools(self, server: IsaacMCPServer) -> None:
+        """P3+P4+P4b: tools/list returns exactly 58 tools (46 sim + 12 lab)."""
         msg = {"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}}
         resp = server.handle_message(msg)
         tools = resp["result"]["tools"]
-        assert len(tools) == 30
+        assert len(tools) == 58
 
     def test_tools_list_id_echoed(self, server: IsaacMCPServer) -> None:
         msg = {"jsonrpc": "2.0", "id": 99, "method": "tools/list", "params": {}}
@@ -73,14 +73,27 @@ class TestToolsList:
         assert resp["jsonrpc"] == "2.0"
 
     def test_tools_list_has_isaac_sim_and_lab_namespaces(self, server: IsaacMCPServer) -> None:
-        """Tools include both isaac_sim__ and isaac_lab__ namespaces."""
+        """Tools include both isaac_sim__ (46) and isaac_lab__ (12) namespaces."""
         msg = {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {}}
         resp = server.handle_message(msg)
         names = [t["name"] for t in resp["result"]["tools"]]
         sim_tools = [n for n in names if n.startswith("isaac_sim__")]
         lab_tools = [n for n in names if n.startswith("isaac_lab__")]
-        assert len(sim_tools) == 18
+        assert len(sim_tools) == 46  # 18 P3 + 28 P4b
         assert len(lab_tools) == 12
+
+    def test_tools_list_no_banned_tools(self, server: IsaacMCPServer) -> None:
+        """Security: execute_script and reload_script must NOT be registered."""
+        msg = {"jsonrpc": "2.0", "id": 7, "method": "tools/list", "params": {}}
+        resp = server.handle_message(msg)
+        names = {t["name"] for t in resp["result"]["tools"]}
+        banned = {
+            "execute_script",
+            "reload_script",
+            "isaac_sim__execute_script",
+            "isaac_sim__reload_script",
+        }
+        assert not (banned & names), f"Banned tools present: {banned & names}"
 
 
 # ---------------------------------------------------------------------------

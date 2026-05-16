@@ -23,6 +23,7 @@ These are **hard constraints**. The executor MUST NOT exceed them. Any extension
 | C7 | Runtime headless default (`SimulationApp({"headless": True})`); GUI is an opt-in tool parameter on `isaac_sim__start`. | User-locked decision #4. |
 | C8 | **MCP transport: stdio.** SSE noted as future option (Section 8), not implemented. | User requirement #4. |
 | C9 | Plan covers v0.1.0 scope: the four tool categories listed in user decision #1. No replicator/SDG, no recorder manager, no MARL — those are Section 8. | User-locked decision #1. |
+| C11 | **Phase 4b (upstream parity):**  tool count expanded from 18 (P3) to 46 by adding 28 new tools across 9 categories (scene helpers, objects, lighting, robots, materials, assets, graphs, sim-state). C3 still honored — no . | SessionId , phase 4b implementation. |
 | C10 | **Pattern 1** (in-process Python): `SimulationApp` is imported and instantiated **inside the MCP server process**. **No TCP socket bridge**, **no Omniverse extension**. Diverges from existing `isaacsim-mcp-server` PyPI package on purpose. | Second Brain `05-Wiki/entities/isaacsim-mcp-server.md`, user locked. |
 
 ---
@@ -585,6 +586,90 @@ echo '{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}' | pixi run ser
 
 ---
 
+
+---
+
+### Phase 4b —  upstream-parity expansion (28 new tools)
+
+**Goal:** Achieve parity with  PyPI v0.5.2 by adding 28 new  tools across 9 categories. C3 honored throughout: no , every tool has a narrow typed schema.
+
+**Tool inventory (28 new tools, all return ):**
+
+| Category | Tool name | Module | Notes |
+|---|---|---|---|
+| Scene |  | scene_helpers | UsdPhysics.Scene + optional floor + seed objects |
+| Scene |  | scene_helpers | Remove all children of root prim |
+| Scene |  | scene_helpers | type_name, parent, children, attributes |
+| Scene |  | scene_helpers | Static builtin environment list |
+| Scene |  | scene_helpers | Validated name → USD reference on stage |
+| Objects |  | robot_tools | Sdf.BatchNamespaceEdit copy |
+| Lighting |  | lighting_tools | UsdLux type-validated (6 types) |
+| Lighting |  | lighting_tools | Partial attribute update |
+| Robots |  | robot_tools | 14-entry allowlist → resolved USD path |
+| Robots |  | robot_tools | Static allowlist |
+| Robots |  | robot_tools | Walk assets root, merge with static |
+| Robots |  | robot_tools | ArticulationView: dof_count, joints, limits |
+| Robots |  | robot_tools | Validates len==dof_count (JOINT_DIM_MISMATCH) |
+| Robots |  | robot_tools | Returns current positions |
+| Materials |  | material_tools | UsdShade.Material + Shader |
+| Materials |  | material_tools | MaterialBindingAPI.Apply |
+| Assets |  | asset_helpers | validate_safe_file_path; omni.importer.urdf |
+| Assets |  | asset_helpers | Depth-capped walk (max 5), returns {name,path,size} |
+| Assets |  | asset_helpers | STUB — requires ISAAC_MCP_GEN3D_ENDPOINT env var |
+| Graphs |  | graph_tools | OmniGraph; node types validated against allowlist |
+| Graphs |  | graph_tools | Partial update |
+| Simulation |  | sim_state_tools | world.play() |
+| Simulation |  | sim_state_tools | world.pause() |
+| Simulation |  | sim_state_tools | world.stop() |
+| Simulation |  | sim_state_tools | gravity, dt, solver iterations |
+| Simulation |  | sim_state_tools | Ring buffer tail (enable_capture opt-in) |
+| Simulation |  | sim_state_tools | is_playing/paused/stopped, dt, gravity, sim_time |
+| Simulation |  | sim_state_tools | names, types, limits, efforts, velocities, gains |
+
+**New files:**
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+- 
+
+**Security additions (C3 compliance):**
+-  — allowlist of ~60 safe OmniGraph node type strings; blocks  and all script-runner types.
+-  — rejects  traversal; requires path under , , or .
+-  returns  error unless  env var set.
+-  ring buffer in  — opt-in via , .
+
+**Acceptance gate (Phase 4b):**
+All checks passed!
+Success: no issues found in 46 source files
+........................................................................ [ 13%]
+........................................................................ [ 27%]
+........................................................................ [ 40%]
+........................................................................ [ 54%]
+........................................................................ [ 67%]
+........................................................................ [ 81%]
+........................................................................ [ 95%]
+..........................                                               [100%]
+530 passed in 0.73s
+
+**Effort:** ~1.5 days (implemented in sessionId ).
+
 ### Phase 5 — Tests (unit comprehensive, integration optional)
 
 **Goal:** ≥80% line coverage on `src/isaac_mcp/{tools,bridge,mcp_protocol,utils}` via unit tests with mocks. Integration tests skipped unless `ISAAC_INTEGRATION=1`.
@@ -627,7 +712,7 @@ pixi run -- pytest tests/unit --cov=src/isaac_mcp --cov-fail-under=80 -q
 - `scripts/verify_install.sh` — bash script, exit-code semantics like `install_isaac_lab.sh`:
   - check `python3 -c "import isaacsim; import isaaclab"` works
   - check `isaac-mcp-server --help` works
-  - send `initialize` + `tools/list` over stdio, assert `len(tools) >= 30` (18 sim + 12 lab)
+  - send `initialize` + `tools/list` over stdio, assert `len(tools) >= 58` (46 sim + 12 lab)
   - exit 0 on success
 - `scripts/claude_desktop_config.example.json` — frozen template:
   ```json
@@ -750,7 +835,7 @@ These are intentionally left to the executor because they are local choices that
 2. `pixi run lint && pixi run test` exits 0.
 3. Coverage ≥80% line on `src/isaac_mcp` (unit tests).
 4. `scripts/verify_install.sh` exits 0 inside an activated lerobot-isaac-training pixi env.
-5. `tools/list` returns exactly **30 tools** (18 `isaac_sim__*` + 12 `isaac_lab__*`) — the executor MUST assert this count in `tests/unit/test_adapters.py::test_total_tool_count_locked`.
+5. `tools/list` returns exactly **58 tools** (46 `isaac_sim__*` + 12 `isaac_lab__*`) — the executor MUST assert this count in `tests/unit/test_adapters.py::test_total_tool_count_locked`. (18 P3 sim + 28 P4b sim + 12 lab)
 6. README documents the security stance (C3) and the activation flow (C5).
 7. No `execute_script`-like tool anywhere in the codebase (`grep -r "execute_script\|exec(" src/` returns nothing in tool code).
 

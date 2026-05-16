@@ -9,12 +9,14 @@ Features:
 - Multiple log levels (DEBUG, INFO, WARNING, ERROR, CRITICAL)
 - JSON formatting for machine parsing
 - Performance tracking (timing operations)
+- Optional process-wide ring buffer for isaac_sim__get_isaac_logs
 """
 
 import json
 import logging
 import sys
 import time
+from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
@@ -29,6 +31,54 @@ logging.basicConfig(
         logging.StreamHandler(sys.stderr)  # Log to stderr (stdout reserved for MCP protocol)
     ],
 )
+
+# Process-wide ring buffer — opt-in via enable_capture().
+# Stores (level_name, message) tuples.
+_LOG_BUFFER: deque[tuple[str, str]] = deque(maxlen=2000)
+_CAPTURE_ENABLED: bool = False
+
+
+def enable_capture() -> None:
+    """Enable the process-wide ring buffer. Idempotent. Safe to call from tools."""
+    global _CAPTURE_ENABLED  # noqa: PLW0603
+    _CAPTURE_ENABLED = True
+
+
+def get_log_tail(level: str = "INFO", max_lines: int = 100) -> list[str]:
+    """
+    Return the tail of the in-memory log buffer filtered by level.
+
+    Args:
+        level: Minimum log level to include (DEBUG, INFO, WARNING, ERROR, CRITICAL).
+        max_lines: Maximum number of log lines to return.
+
+    Returns:
+        List of formatted log strings, most recent last.
+    """
+    level_order = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3, "CRITICAL": 4}
+    min_level = level_order.get(level.upper(), 1)
+    filtered = [msg for lvl, msg in _LOG_BUFFER if level_order.get(lvl, 0) >= min_level]
+    return filtered[-max_lines:]
+
+
+class _RingBufferHandler(logging.Handler):
+    """Logging handler that appends to the global ring buffer."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if _CAPTURE_ENABLED:
+            try:
+                msg = self.format(record)
+                _LOG_BUFFER.append((record.levelname, msg))
+            except Exception:
+                self.handleError(record)
+
+
+# Singleton ring buffer handler attached once.
+_ring_handler = _RingBufferHandler()
+_ring_handler.setFormatter(
+    logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+)
+logging.getLogger("isaac_mcp").addHandler(_ring_handler)
 
 
 class IsaacMCPLogger:
