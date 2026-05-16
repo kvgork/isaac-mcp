@@ -36,7 +36,8 @@ class IsaacMCPServer:
     Exposes Isaac operations as MCP tools via JSON-RPC 2.0 over stdio.
     Supports tools across two namespaces: isaac_sim__* and isaac_lab__*.
 
-    In Phase 2 the tool list is empty — adapters are registered in P3/P4.
+    ADAPTERS is a list of callables — each callable is a `get_tools()` function
+    that returns a list[MCPTool]. P4 appends further adapters.
     """
 
     def __init__(self) -> None:
@@ -46,9 +47,12 @@ class IsaacMCPServer:
         _logger.info(f"Isaac MCP Server initialized with {len(self.tools)} tools")
 
     def _register_tools(self) -> None:
-        """Register all tools from adapters. P2: empty list."""
-        for adapter in ADAPTERS:
-            adapter_tools = adapter.get_tools()
+        """Register all tools from adapters.
+
+        ADAPTERS is a list of get_tools() callables. Each returns list[MCPTool].
+        """
+        for get_tools_fn in ADAPTERS:
+            adapter_tools = get_tools_fn()
             for tool in adapter_tools:
                 self.tools[tool.name] = tool
                 _logger.debug(f"Registered tool: {tool.name}")

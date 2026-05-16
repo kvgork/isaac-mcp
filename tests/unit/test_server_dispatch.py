@@ -55,10 +55,12 @@ class TestInitialize:
 
 
 class TestToolsList:
-    def test_tools_list_returns_empty_in_p2(self, server: IsaacMCPServer) -> None:
+    def test_tools_list_returns_18_tools_in_p3(self, server: IsaacMCPServer) -> None:
+        """P3: tools/list returns 18 isaac_sim__* tools."""
         msg = {"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}}
         resp = server.handle_message(msg)
-        assert resp["result"]["tools"] == []
+        tools = resp["result"]["tools"]
+        assert len(tools) == 18
 
     def test_tools_list_id_echoed(self, server: IsaacMCPServer) -> None:
         msg = {"jsonrpc": "2.0", "id": 99, "method": "tools/list", "params": {}}
@@ -69,6 +71,13 @@ class TestToolsList:
         msg = {"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}}
         resp = server.handle_message(msg)
         assert resp["jsonrpc"] == "2.0"
+
+    def test_tools_list_all_isaac_sim_namespace(self, server: IsaacMCPServer) -> None:
+        """All P3 tools are in the isaac_sim__ namespace."""
+        msg = {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {}}
+        resp = server.handle_message(msg)
+        names = [t["name"] for t in resp["result"]["tools"]]
+        assert all(n.startswith("isaac_sim__") for n in names)
 
 
 # ---------------------------------------------------------------------------
