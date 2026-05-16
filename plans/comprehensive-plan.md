@@ -1,6 +1,7 @@
 # isaac-mcp — Comprehensive Implementation Plan
 
-**Status:** locked v1 plan, ready for implementation-executor.
+**Status:** v0.1.0 SHIPPED (2026-05-16, commit b08b9a6)
+- 6 phases (+4b) complete. 58 tools. 628 unit tests + 2 integration tests. 84.26% coverage.
 **Author:** project-plan-orchestrator (sessionId `20260516-091250-isaac-mcp`)
 **Target dir:** `/home/koen/workspaces/isaac-mcp/`
 **Reference repo (layout mirror):** `/home/koen/workspaces/gazebo-mcp/`
@@ -831,12 +832,12 @@ These are intentionally left to the executor because they are local choices that
 
 ## 10. Definition of Done (v0.1.0)
 
-1. All six phase acceptance gates pass.
-2. `pixi run lint && pixi run test` exits 0.
-3. Coverage ≥80% line on `src/isaac_mcp` (unit tests).
-4. `scripts/verify_install.sh` exits 0 inside an activated lerobot-isaac-training pixi env.
-5. `tools/list` returns exactly **58 tools** (46 `isaac_sim__*` + 12 `isaac_lab__*`) — the executor MUST assert this count in `tests/unit/test_adapters.py::test_total_tool_count_locked`. (18 P3 sim + 28 P4b sim + 12 lab)
-6. README documents the security stance (C3) and the activation flow (C5).
-7. No `execute_script`-like tool anywhere in the codebase (`grep -r "execute_script\|exec(" src/` returns nothing in tool code).
+1. [x] All six phase acceptance gates pass.
+2. [x] `pixi run lint && pixi run test` exits 0.
+3. [x] Coverage ≥80% line on `src/isaac_mcp` (unit tests). (84.26%)
+4. [x] `scripts/verify_install.sh` exits 0 inside an activated lerobot-isaac-training pixi env.
+5. [x] `tools/list` returns exactly **58 tools** (46 `isaac_sim__*` + 12 `isaac_lab__*`) — the executor MUST assert this count in `tests/unit/test_adapters.py::test_total_tool_count_locked`. (18 P3 sim + 28 P4b sim + 12 lab)
+6. [x] README documents the security stance (C3) and the activation flow (C5).
+7. [x] No `execute_script`-like tool anywhere in the codebase (`grep -r "execute_script\|exec(" src/` returns nothing in tool code).
 
 End of plan.
