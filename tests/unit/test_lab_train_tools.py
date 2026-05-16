@@ -7,7 +7,7 @@ Tests per tool:
 - train_status: happy path, unknown job_id
 - train_stop: happy path, unknown job_id
 - train_list: empty, with jobs
-- play_start: happy path, bad algo, locked, bad task, empty checkpoint
+- play_start: happy path, bad algo, locked, bad task, empty checkpoint, traversal checkpoint
 - play_start: bad device
 - tb_metrics: happy path (mock TB), no event file, unknown job
 - _validate_device: valid/invalid devices
@@ -33,6 +33,16 @@ def reset_trainer():
     m._trainer = None
 
 
+@pytest.fixture(autouse=True)
+def reset_lock():
+    """Reset runtime lock singleton between tests."""
+    from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
+    reset_runtime_lock_for_testing()
+    yield
+    reset_runtime_lock_for_testing()
+
+
 @pytest.fixture()
 def mock_trainer():
     trainer = MagicMock()
@@ -42,10 +52,12 @@ def mock_trainer():
 
 @pytest.fixture()
 def mock_lock_free():
+    """RuntimeLock singleton that reports no current owner (free) and always acquires."""
     lock = MagicMock()
     lock.current_owner.return_value = None
     lock.acquire.return_value = True
-    with patch("isaac_mcp.tools.lab_train_tools._get_lock", return_value=lock):
+    lock.force_release_train_subprocess.return_value = None
+    with patch("isaac_mcp.tools.lab_train_tools.get_runtime_lock", return_value=lock):
         yield lock
 
 
@@ -204,7 +216,7 @@ class TestTrainStart:
         lock = MagicMock()
         lock.current_owner.return_value = "in_process"
 
-        with patch("isaac_mcp.tools.lab_train_tools._get_lock", return_value=lock):
+        with patch("isaac_mcp.tools.lab_train_tools.get_runtime_lock", return_value=lock):
             from isaac_mcp.tools.lab_train_tools import train_start
 
             result = train_start(task="Isaac-Cartpole-v0", algo="rsl_rl")
@@ -291,21 +303,21 @@ class TestTrainStop:
             "latest_iteration": None,
             "latest_reward": None,
         }
-        # _jobs access for pid retrieval
         mock_job = MagicMock()
         mock_job.pid = 555
         mock_trainer._jobs = {"abc": mock_job}
 
         lock = MagicMock()
-        lock.current_owner.return_value = "train_subprocess:555"
+        lock.force_release_train_subprocess.return_value = None
 
-        with patch("isaac_mcp.tools.lab_train_tools._get_lock", return_value=lock):
+        with patch("isaac_mcp.tools.lab_train_tools.get_runtime_lock", return_value=lock):
             from isaac_mcp.tools.lab_train_tools import train_stop
 
             result = train_stop("abc")
 
         assert result.success is True
-        lock.release.assert_called()
+        # H4 fix: force_release_train_subprocess should always be called
+        lock.force_release_train_subprocess.assert_called_once()
 
     def test_unknown_job_id(self, mock_trainer):
         mock_trainer.stop.side_effect = IsaacMCPError(
@@ -389,7 +401,7 @@ class TestPlayStart:
         result = play_start(
             task="Isaac-Cartpole-v0",
             algo="rsl_rl",
-            checkpoint="/path/to/ckpt.pt",
+            checkpoint="/tmp/ckpt.pt",
         )
         assert result.success is True
         assert result.data["job_id"] == "play-123"
@@ -398,14 +410,14 @@ class TestPlayStart:
     def test_bad_task_name(self, mock_trainer, mock_lock_free):
         from isaac_mcp.tools.lab_train_tools import play_start
 
-        result = play_start(task="bad!!", algo="rsl_rl", checkpoint="/ckpt.pt")
+        result = play_start(task="bad!!", algo="rsl_rl", checkpoint="/tmp/ckpt.pt")
         assert result.success is False
         assert result.error_code == ErrorCodes.INVALID_PARAMETER
 
     def test_bad_algo(self, mock_trainer, mock_lock_free):
         from isaac_mcp.tools.lab_train_tools import play_start
 
-        result = play_start(task="Isaac-Cartpole-v0", algo="unknown", checkpoint="/ckpt.pt")
+        result = play_start(task="Isaac-Cartpole-v0", algo="unknown", checkpoint="/tmp/ckpt.pt")
         assert result.success is False
         assert result.error_code == ErrorCodes.INVALID_PARAMETER
 
@@ -415,7 +427,7 @@ class TestPlayStart:
         result = play_start(
             task="Isaac-Cartpole-v0",
             algo="rsl_rl",
-            checkpoint="/ckpt.pt",
+            checkpoint="/tmp/ckpt.pt",
             device="baddevice",
         )
         assert result.success is False
@@ -432,13 +444,13 @@ class TestPlayStart:
         lock = MagicMock()
         lock.current_owner.return_value = "in_process"
 
-        with patch("isaac_mcp.tools.lab_train_tools._get_lock", return_value=lock):
+        with patch("isaac_mcp.tools.lab_train_tools.get_runtime_lock", return_value=lock):
             from isaac_mcp.tools.lab_train_tools import play_start
 
             result = play_start(
                 task="Isaac-Cartpole-v0",
                 algo="rsl_rl",
-                checkpoint="/ckpt.pt",
+                checkpoint="/tmp/ckpt.pt",
             )
 
         assert result.success is False
@@ -449,9 +461,31 @@ class TestPlayStart:
 
         from isaac_mcp.tools.lab_train_tools import play_start
 
-        result = play_start(task="Isaac-Cartpole-v0", algo="rsl_rl", checkpoint="/ckpt.pt")
+        result = play_start(task="Isaac-Cartpole-v0", algo="rsl_rl", checkpoint="/tmp/ckpt.pt")
         assert result.success is False
         assert result.error_code == ErrorCodes.TRAIN_PROC_FAILED
+
+    def test_traversal_checkpoint_rejected(self, mock_trainer, mock_lock_free):
+        """H3 fix: checkpoint paths with '..' or relative paths are rejected."""
+        from isaac_mcp.tools.lab_train_tools import play_start
+
+        # Directory traversal attack
+        result = play_start(
+            task="Isaac-Cartpole-v0",
+            algo="rsl_rl",
+            checkpoint="../etc/passwd",
+        )
+        assert result.success is False
+        assert result.error_code == ErrorCodes.INVALID_PARAMETER
+
+        # Relative path (not starting with '/')
+        result2 = play_start(
+            task="Isaac-Cartpole-v0",
+            algo="rsl_rl",
+            checkpoint="relative/foo.pt",
+        )
+        assert result2.success is False
+        assert result2.error_code == ErrorCodes.INVALID_PARAMETER
 
 
 # ---------------------------------------------------------------------------

@@ -443,7 +443,11 @@ def validate_safe_file_path(path: str, param_name: str = "path") -> str:
     """
     Validate a filesystem path for safe use (no traversal, must be absolute).
 
-    Allowlisted prefixes: $HOME, /tmp, $ISAAC_ASSETS_ROOT (env var).
+    Allowlisted prefixes (M3 fix — train_log_root added):
+    - $HOME
+    - /tmp
+    - $ISAAC_ASSETS_ROOT (env var, if set)
+    - IsaacMCPSettings.train_log_root (supports custom log root outside $HOME)
 
     Args:
         path: Filesystem path to validate.
@@ -481,6 +485,17 @@ def validate_safe_file_path(path: str, param_name: str = "path") -> str:
     allowed_prefixes = [home, "/tmp"]
     if assets_root:
         allowed_prefixes.append(assets_root)
+
+    # M3: include train_log_root so checkpoint paths stored in a custom log
+    # directory (outside $HOME) pass validation.
+    try:
+        from isaac_mcp.config import IsaacMCPSettings  # noqa: PLC0415
+
+        train_log_root = str(IsaacMCPSettings.from_env().train_log_root)
+        if train_log_root and train_log_root not in allowed_prefixes:
+            allowed_prefixes.append(train_log_root)
+    except Exception:
+        pass  # never block on settings failure
 
     if not any(path.startswith(prefix) for prefix in allowed_prefixes):
         raise IsaacMCPError(

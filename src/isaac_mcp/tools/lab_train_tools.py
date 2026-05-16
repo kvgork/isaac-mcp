@@ -15,13 +15,14 @@ Security:
 - validate_algo: must be in {"rsl_rl", "rl_games", "sb3", "skrl"}
 - validate_device: must match ^(cuda:\\d+|cpu)$
 - RuntimeLock: train_start checks lock and rejects if in_process app is running
+- play_start: checkpoint path validated by validate_safe_file_path
 """
 
 from __future__ import annotations
 
 import re
 
-from isaac_mcp.bridge.runtime_lock import RuntimeLock
+from isaac_mcp.bridge.runtime_lock import get_runtime_lock
 from isaac_mcp.bridge.tensorboard_scraper import latest_event_file, scrape_scalars
 from isaac_mcp.bridge.trainer_proc import TrainerProc
 from isaac_mcp.config import IsaacMCPSettings
@@ -33,7 +34,7 @@ from isaac_mcp.utils.operation_result import (
     error_result,
     success_result,
 )
-from isaac_mcp.utils.validators import validate_task_name
+from isaac_mcp.utils.validators import validate_safe_file_path, validate_task_name
 
 _logger = get_logger("tools.lab_train")
 
@@ -75,11 +76,6 @@ def _get_trainer() -> TrainerProc:
             log_root=settings.train_log_root,
         )
     return _trainer
-
-
-def _get_lock() -> RuntimeLock:
-    settings = IsaacMCPSettings.from_env()
-    return RuntimeLock(settings.lock_path)
 
 
 def _validate_algo(algo: str) -> OperationResult | None:
@@ -187,7 +183,7 @@ def train_start(
         return err
 
     # Check RuntimeLock — reject if in-process app is running
-    lock = _get_lock()
+    lock = get_runtime_lock()
     owner = lock.current_owner()
     if owner == "in_process":
         return error_result(
@@ -259,6 +255,12 @@ def train_stop(job_id: str, timeout: float = 30.0) -> OperationResult:
     Sends SIGTERM, waits up to *timeout* seconds, then SIGKILL.
     Releases the RuntimeLock after stopping.
 
+    After SIGKILL the subprocess fd is gone; the kernel flock is released
+    automatically.  We call force_release_train_subprocess() unconditionally
+    so the stale lockfile is removed even when the PID is no longer alive
+    (current_owner() returns None for dead PIDs, which would cause the old
+    owner-check branch to be skipped and leave a stale file on disk — H4 fix).
+
     Args:
         job_id: Job identifier.
         timeout: Seconds to wait before SIGKILL (default 30).
@@ -270,11 +272,12 @@ def train_stop(job_id: str, timeout: float = 30.0) -> OperationResult:
         trainer = _get_trainer()
         status = trainer.stop(job_id, timeout=timeout)
 
-        # Release the runtime lock if held by this subprocess
-        lock = _get_lock()
-        owner = lock.current_owner()
-        if owner is not None and owner.startswith("train_subprocess:"):
-            lock.release(owner)
+        # Release the runtime lock.
+        # Use force_release_train_subprocess() so the lockfile is cleaned up
+        # even when the process was SIGKILLed (dead PID → current_owner()=None,
+        # old branch would silently skip the release).
+        lock = get_runtime_lock()
+        lock.force_release_train_subprocess()
 
         return success_result({**status, "message": "Job stopped"})
     except IsaacMCPError as exc:
@@ -311,10 +314,15 @@ def play_start(
     """
     Launch an Isaac Lab play.py subprocess to run a trained policy.
 
+    The checkpoint path is validated by validate_safe_file_path so that
+    relative paths and directory-traversal attempts ("../etc/passwd") are
+    rejected before reaching the subprocess.
+
     Args:
         task: Gymnasium task id.
         algo: RL algorithm.
-        checkpoint: Path to checkpoint file.
+        checkpoint: Absolute path to checkpoint file (must be under $HOME, /tmp,
+                    or $ISAAC_ASSETS_ROOT; no ".." components allowed).
         num_envs: Number of parallel environments (default 32).
         headless: Run headless (default True).
         device: Compute device, e.g. 'cuda:0' or 'cpu' (default 'cuda:0').
@@ -341,8 +349,14 @@ def play_start(
             suggestions=["Provide the path to a checkpoint file"],
         )
 
+    # H3 fix: validate the checkpoint path for traversal / relative-path attacks.
+    try:
+        validate_safe_file_path(checkpoint, "checkpoint")
+    except IsaacMCPError as e:
+        return error_result(e.message, error_code=e.error_code, suggestions=e.suggestions)
+
     # Check RuntimeLock
-    lock = _get_lock()
+    lock = get_runtime_lock()
     owner = lock.current_owner()
     if owner == "in_process":
         return error_result(

@@ -187,3 +187,54 @@ class TestGenerate3d:
         # Should fail with connection error, not crash
         assert not result.success
         # Error code may be UNKNOWN_ERROR due to connection failure
+
+    def test_search_usd_omniverse_root_rejected(self, monkeypatch):
+        """M1 fix: omniverse:// asset_root should be rejected with INVALID_PARAMETER."""
+        _start_sim()
+        result = search_usd("robot", asset_root="omniverse://localhost/NVIDIA/Assets")
+        assert not result.success
+        assert result.error_code == "INVALID_PARAMETER"
+        assert "omniverse://" in result.error
+
+    def test_generate_3d_tmp_cleanup_on_error(self, monkeypatch, tmp_path):
+        """M2 fix: temp file is removed when an error occurs after file creation."""
+        from unittest.mock import MagicMock, patch
+
+        _start_sim()
+        monkeypatch.setenv("ISAAC_MCP_GEN3D_ENDPOINT", "http://localhost:8080/gen")
+
+        # Simulate a successful HTTP response but a failure in add_reference_to_stage
+        fake_resp = MagicMock()
+        fake_resp.__enter__ = lambda s: s
+        fake_resp.__exit__ = MagicMock(return_value=False)
+        fake_resp.status = 200
+        fake_resp.read.return_value = b"fake usd content"
+
+        created_tmp_paths: list[str] = []
+        original_ntf = __import__("tempfile").NamedTemporaryFile
+
+        class TrackingNTF:
+            def __init__(self, *a, **kw):
+                self._ntf = original_ntf(*a, **kw)
+                created_tmp_paths.append(self._ntf.name)
+
+            def __enter__(self):
+                return self._ntf.__enter__()
+
+            def __exit__(self, *args):
+                return self._ntf.__exit__(*args)
+
+        with (
+            patch("urllib.request.urlopen", return_value=fake_resp),
+            patch("tempfile.NamedTemporaryFile", TrackingNTF),
+            patch(
+                "isaacsim.core.utils.stage.add_reference_to_stage",
+                side_effect=RuntimeError("stage error"),
+            ),
+        ):
+            result = generate_3d(text_prompt="a robot arm")
+
+        assert not result.success
+        # Verify the tmp file was cleaned up
+        for p in created_tmp_paths:
+            assert not os.path.exists(p), f"Tmp file was not cleaned up: {p}"

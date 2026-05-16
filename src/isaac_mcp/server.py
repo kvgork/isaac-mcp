@@ -9,8 +9,6 @@ messages (stdio transport). Never print() to stdout except inside the server loo
 """
 
 import argparse
-import logging
-import sys
 
 
 def main() -> None:
@@ -45,12 +43,8 @@ def main() -> None:
     # parse_known_args so the MCP client can pass extra flags without crashing
     args, _unknown = parser.parse_known_args()
 
-    # Configure logging to stderr — NEVER stdout (reserved for JSON-RPC)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        stream=sys.stderr,
-    )
+    # Logging is configured in logger.py (imported transitively via the server).
+    # No duplicate basicConfig() call here — L3 fix.
 
     from isaac_mcp.mcp_protocol.server.server import IsaacMCPServer
 

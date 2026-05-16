@@ -189,6 +189,21 @@ For Claude Desktop, copy `scripts/claude_desktop_config.example.json` to:
 | `isaac_sim__load_environment` | `name` | Load a built-in Isaac Sim environment by name |
 | `isaac_sim__get_isaac_logs` | — | Return recent log entries from the Isaac MCP in-memory ring buffer |
 
+#### Built-in environment names (used by `isaac_sim__load_environment`)
+
+The following 8 names are accepted by `isaac_sim__load_environment`. They map to USD files under `<assets_root>/Isaac/Environments/`:
+
+| Name | Description |
+|---|---|
+| `Simple_Room` | Minimal indoor room |
+| `Hospital` | Hospital interior |
+| `Office` | Office interior |
+| `Warehouse` | Warehouse floor plan |
+| `Outdoor` | Outdoor terrain |
+| `Grid_Ground` | Default gridroom |
+| `Black_Gridroom` | Black gridroom variant |
+| `White_Gridroom` | White gridroom variant |
+
 ---
 
 ## Security stance
@@ -201,6 +216,10 @@ What is **NOT** exposed:
 - No `eval` or `exec` surface
 - No file-write outside paths the individual tools explicitly control
 - `generate_3d` is a **STUB** unless `ISAAC_MCP_GEN3D_ENDPOINT` is set — it returns an error by default
+
+### Temporary file handling
+
+`isaac_sim__generate_3d` downloads a USD file to a system temporary directory (`/tmp`) and loads it onto the stage. On error, the temporary file is removed automatically. On success, the `tmp_usd_path` field in the result contains the path; callers that want a permanent copy should move or copy it out of `/tmp`.
 
 ---
 
@@ -223,8 +242,8 @@ All configuration is via environment variables. None are required for basic oper
 | `ISAAC_MCP_HEADLESS_DEFAULT` | `true` | Default headless mode for `isaac_sim__start` |
 | `ISAAC_MCP_PHYSICS_DT` | `0.016667` | Default physics timestep (seconds) |
 | `ISAAC_MCP_RENDERING_DT` | `0.016667` | Default rendering timestep (seconds) |
-| `ISAAC_MCP_LAB_WORKSPACE` | `~/workspaces/lerobot-isaac-training` | Path to the Isaac Lab workspace |
-| `ISAAC_MCP_TRAIN_LOG_ROOT` | `/tmp/isaac-mcp-train-logs` | Root directory for training job logs |
+| `ISAAC_MCP_LAB_WORKSPACE` | `~/IsaacLab` | Path to the Isaac Lab workspace |
+| `ISAAC_MCP_TRAIN_LOG_ROOT` | `~/isaac-mcp-logs` | Root directory for training job logs |
 | `ISAAC_MCP_LOCK_PATH` | `/tmp/isaac-mcp.lock` | Filesystem path for the `RuntimeLock` lockfile |
 | `ISAAC_MCP_ALLOW_UNSAFE` | (reserved) | Reserved — currently unused |
 | `ISAAC_MCP_GEN3D_ENDPOINT` | (unset) | URL of a generative-3D service; enables `isaac_sim__generate_3d` |

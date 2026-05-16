@@ -21,6 +21,45 @@ from pathlib import Path
 
 _logger = logging.getLogger("isaac_mcp.bridge.runtime_lock")
 
+# ---------------------------------------------------------------------------
+# Module-level singleton
+# ---------------------------------------------------------------------------
+
+_lock_singleton: RuntimeLock | None = None
+
+
+def get_runtime_lock() -> RuntimeLock:
+    """
+    Return the process-wide singleton RuntimeLock.
+
+    The singleton is initialised lazily on first call using IsaacMCPSettings.
+    All callers in the same process share the same fd, so acquire/release
+    pairs from different code paths (train_start / train_stop, start_sim /
+    shutdown_sim, instantiate_env / env_close) operate on the same kernel flock.
+    """
+    global _lock_singleton
+    if _lock_singleton is None:
+        from isaac_mcp.config import IsaacMCPSettings  # noqa: PLC0415
+
+        _lock_singleton = RuntimeLock(IsaacMCPSettings.from_env().lock_path)
+    return _lock_singleton
+
+
+def reset_runtime_lock_for_testing() -> None:
+    """
+    Reset the singleton so that the next get_runtime_lock() returns a fresh instance.
+
+    FOR TESTS ONLY.  Closes the fd if one is held (which also releases the
+    kernel flock automatically), then sets the singleton to None.
+    """
+    global _lock_singleton
+    if _lock_singleton is not None:
+        try:
+            _lock_singleton._fd_close_if_open()
+        except Exception:
+            pass
+    _lock_singleton = None
+
 
 class RuntimeLock:
     """
@@ -28,7 +67,7 @@ class RuntimeLock:
 
     Usage (explicit)::
 
-        lock = RuntimeLock(Path("/tmp/isaac-mcp.lock"))
+        lock = get_runtime_lock()
         if lock.acquire("in_process"):
             try:
                 ...
@@ -37,7 +76,7 @@ class RuntimeLock:
 
     Usage (context-manager — always acquires as "in_process")::
 
-        with lock:
+        with get_runtime_lock():
             ...
     """
 
@@ -123,6 +162,41 @@ class RuntimeLock:
 
         _logger.debug("Released runtime lock (was %s)", owner)
 
+    def force_release_train_subprocess(self) -> None:
+        """
+        Unconditionally remove the lockfile if its owner starts with
+        "train_subprocess:".
+
+        Called from train_stop after the subprocess has been killed, so
+        the flock is already gone (the kernel releases it when the last fd
+        referencing the lock is closed).  We only need to remove the stale
+        lockfile from disk.
+
+        Safe to call even if the lockfile is missing.
+        """
+        try:
+            content = self._lock_path.read_text()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            _logger.debug("force_release_train_subprocess: cannot read lockfile: %s", exc)
+            return
+
+        lines = content.strip().splitlines()
+        owner = lines[0].strip() if lines else ""
+        if owner.startswith("train_subprocess:"):
+            _logger.debug(
+                "force_release_train_subprocess: removing stale lockfile (owner=%s)", owner
+            )
+            self._lock_path.unlink(missing_ok=True)
+            # Reset our fd state so further calls behave correctly.
+            if self._fd is not None:
+                try:
+                    os.close(self._fd)
+                except OSError:
+                    pass
+                self._fd = None
+
     def current_owner(self) -> str | None:
         """
         Return the owner string written when the lock was last acquired,
@@ -160,13 +234,32 @@ class RuntimeLock:
         return owner
 
     # ------------------------------------------------------------------
+    # Private helpers
+    # ------------------------------------------------------------------
+
+    def _fd_close_if_open(self) -> None:
+        """
+        Close self._fd if held and set it to None.
+
+        Does NOT call fcntl.LOCK_UN — closing the fd is sufficient for the
+        kernel to release the flock automatically.  This is used only by
+        reset_runtime_lock_for_testing().
+        """
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = None
+
+    # ------------------------------------------------------------------
     # Context-manager support (acquires as "in_process")
     # ------------------------------------------------------------------
 
     def __enter__(self) -> RuntimeLock:
         if not self.acquire(self._cm_owner):
-            from isaac_mcp.utils.exceptions import IsaacMCPError
-            from isaac_mcp.utils.operation_result import ErrorCodes
+            from isaac_mcp.utils.exceptions import IsaacMCPError  # noqa: PLC0415
+            from isaac_mcp.utils.operation_result import ErrorCodes  # noqa: PLC0415
 
             current = self.current_owner()
             raise IsaacMCPError(

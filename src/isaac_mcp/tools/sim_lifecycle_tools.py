@@ -6,10 +6,18 @@ Covers: start_sim, shutdown_sim, step_sim, reset_sim, get_sim_status.
 All functions are sync and return OperationResult. No isaacsim imports
 at module top-level — all Isaac imports happen inside function bodies
 (via SimAppManager) to honour the import-ordering constraint.
+
+RuntimeLock integration (H2 fix):
+  - start_sim: after ensure_app() succeeds, acquires the singleton RuntimeLock
+    as "in_process". If the lock is already held, the sim is immediately shut
+    down (rollback) and an error is returned.
+  - shutdown_sim: after sim.shutdown() succeeds, calls release("in_process") on
+    the singleton lock. Tolerated silently if not held (e.g. server restart).
 """
 
 from __future__ import annotations
 
+from isaac_mcp.bridge.runtime_lock import get_runtime_lock
 from isaac_mcp.bridge.sim_app import SimAppManager
 from isaac_mcp.tools._bridge_helper import require_running
 from isaac_mcp.utils.exceptions import IsaacMCPError
@@ -31,10 +39,15 @@ def start_sim(
     rendering_dt: float = 1 / 60,
 ) -> OperationResult:
     """
-    Boot the Isaac Sim SimulationApp.
+    Boot the Isaac Sim SimulationApp and acquire the in-process RuntimeLock.
 
     This call may take 30–60 s on first boot while Isaac Sim initialises.
     Subsequent calls with matching settings are idempotent and return quickly.
+
+    If the RuntimeLock is already held (e.g. by a training subprocess) the sim
+    is immediately shut down (rollback) and RUNTIME_LOCKED is returned.  This
+    enforces constraint C5/C6: a train subprocess and an in-process SimulationApp
+    must never run concurrently.
 
     Args:
         headless: Run without a display window (default True).
@@ -49,6 +62,28 @@ def start_sim(
         validate_positive(rendering_dt, "rendering_dt")
         sim = SimAppManager()
         sim.ensure_app(headless=headless, physics_dt=physics_dt, rendering_dt=rendering_dt)
+
+        # Acquire the RuntimeLock as "in_process" so train_start / play_start
+        # will see the lock and refuse to launch a subprocess.
+        lock = get_runtime_lock()
+        if not lock.acquire("in_process"):
+            # Lock already held — roll back the sim we just booted.
+            current = lock.current_owner()
+            _logger.warning(f"start_sim: RuntimeLock already held by {current!r}; rolling back sim")
+            try:
+                sim.shutdown()
+            except Exception as _exc:
+                _logger.warning(f"start_sim rollback shutdown failed: {_exc}")
+            return error_result(
+                f"Cannot start sim: RuntimeLock is already held by {current!r}. "
+                "Stop the training job first.",
+                error_code=ErrorCodes.RUNTIME_LOCKED,
+                suggestions=[
+                    "Stop the training job with isaac_lab__train_stop first",
+                    f"Current lock owner: {current}",
+                ],
+            )
+
         _logger.info("start_sim succeeded", headless=headless)
         return success_result({"message": "Isaac Sim started", **sim.info})
     except IsaacMCPError as e:
@@ -60,7 +95,7 @@ def start_sim(
 
 def shutdown_sim() -> OperationResult:
     """
-    Shut down the SimulationApp.
+    Shut down the SimulationApp and release the in-process RuntimeLock.
 
     After shutdown, the process is in terminal state — no further Isaac Sim
     tools can be used until the server process is restarted.
@@ -77,6 +112,13 @@ def shutdown_sim() -> OperationResult:
                 suggestions=["Call isaac_sim__start first"],
             )
         sim.shutdown()
+
+        # Release the RuntimeLock.  Silently tolerated if not held (e.g. the
+        # server was restarted after a previous shutdown, or start_sim was
+        # called before this fix was deployed).
+        lock = get_runtime_lock()
+        lock.release("in_process")
+
         _logger.info("shutdown_sim succeeded")
         return success_result({"message": "Isaac Sim shut down. Server process is now terminal."})
     except Exception as e:

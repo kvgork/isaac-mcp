@@ -2,6 +2,7 @@
 Unit tests for sim_lifecycle_tools.
 
 4 tests per function: happy path, validation error, sim-not-running, downstream exception.
+Additional TestLockIntegration class verifies RuntimeLock acquire/release integration (H2 fix).
 """
 
 from __future__ import annotations
@@ -21,10 +22,14 @@ from isaac_mcp.utils.operation_result import ErrorCodes
 
 @pytest.fixture(autouse=True)
 def reset_sim_singleton():
-    """Reset SimAppManager singleton before/after every test for isolation."""
+    """Reset SimAppManager singleton and RuntimeLock before/after every test for isolation."""
+    from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
     reset_for_testing()
+    reset_runtime_lock_for_testing()
     yield
     reset_for_testing()
+    reset_runtime_lock_for_testing()
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +40,16 @@ def reset_sim_singleton():
 class TestStartSim:
     def test_happy_path(self):
         """start_sim boots the sim and returns success."""
-        result = start_sim(headless=True)
+        from unittest.mock import MagicMock, patch
+
+        # Reset the runtime lock singleton so the acquire succeeds cleanly
+        from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
+        reset_runtime_lock_for_testing()
+        mock_lock = MagicMock()
+        mock_lock.acquire.return_value = True
+        with patch("isaac_mcp.tools.sim_lifecycle_tools.get_runtime_lock", return_value=mock_lock):
+            result = start_sim(headless=True)
         assert result.success is True
         assert "running" in result.data
 
@@ -67,8 +81,16 @@ class TestStartSim:
 
     def test_already_running_idempotent(self):
         """Calling start_sim twice with same settings is idempotent (success)."""
-        r1 = start_sim(headless=True)
-        r2 = start_sim(headless=True)
+        from unittest.mock import MagicMock, patch
+
+        from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
+        reset_runtime_lock_for_testing()
+        mock_lock = MagicMock()
+        mock_lock.acquire.return_value = True
+        with patch("isaac_mcp.tools.sim_lifecycle_tools.get_runtime_lock", return_value=mock_lock):
+            r1 = start_sim(headless=True)
+            r2 = start_sim(headless=True)
         assert r1.success is True
         assert r2.success is True
 
@@ -81,8 +103,16 @@ class TestStartSim:
 class TestShutdownSim:
     def test_happy_path(self):
         """shutdown_sim succeeds when sim is running."""
-        start_sim(headless=True)
-        result = shutdown_sim()
+        from unittest.mock import MagicMock, patch
+
+        from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
+        reset_runtime_lock_for_testing()
+        mock_lock = MagicMock()
+        mock_lock.acquire.return_value = True
+        with patch("isaac_mcp.tools.sim_lifecycle_tools.get_runtime_lock", return_value=mock_lock):
+            start_sim(headless=True)
+            result = shutdown_sim()
         assert result.success is True
 
     def test_sim_not_running(self):
@@ -93,9 +123,16 @@ class TestShutdownSim:
 
     def test_downstream_exception(self, monkeypatch):
         """Exception in shutdown() is caught and returned as error."""
-        from isaac_mcp.bridge import sim_app as _sam
+        from unittest.mock import MagicMock, patch
 
-        start_sim(headless=True)
+        from isaac_mcp.bridge import sim_app as _sam
+        from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
+        reset_runtime_lock_for_testing()
+        mock_lock = MagicMock()
+        mock_lock.acquire.return_value = True
+        with patch("isaac_mcp.tools.sim_lifecycle_tools.get_runtime_lock", return_value=mock_lock):
+            start_sim(headless=True)
 
         def _bad_shutdown(self):
             raise RuntimeError("close() exploded")
@@ -106,9 +143,17 @@ class TestShutdownSim:
 
     def test_double_shutdown(self):
         """Second shutdown returns SIM_NOT_RUNNING."""
-        start_sim(headless=True)
-        shutdown_sim()
-        result = shutdown_sim()
+        from unittest.mock import MagicMock, patch
+
+        from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
+        reset_runtime_lock_for_testing()
+        mock_lock = MagicMock()
+        mock_lock.acquire.return_value = True
+        with patch("isaac_mcp.tools.sim_lifecycle_tools.get_runtime_lock", return_value=mock_lock):
+            start_sim(headless=True)
+            shutdown_sim()
+            result = shutdown_sim()
         assert result.success is False
         # After terminal state, is_running() is False, so SIM_NOT_RUNNING
         assert result.error_code == ErrorCodes.SIM_NOT_RUNNING
@@ -233,3 +278,75 @@ class TestGetSimStatus:
         result = get_sim_status()
         assert result.success is True
         assert result.data["terminal"] is True
+
+
+# ---------------------------------------------------------------------------
+# TestLockIntegration (H2 fix)
+# ---------------------------------------------------------------------------
+
+
+class TestLockIntegration:
+    """Verify that start_sim acquires the RuntimeLock and shutdown_sim releases it."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_lock(self):
+        from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
+        reset_runtime_lock_for_testing()
+        yield
+        reset_runtime_lock_for_testing()
+
+    def test_start_sim_acquires_in_process_lock(self):
+        """After start_sim, the lock's acquire method should have been called."""
+        from unittest.mock import MagicMock, patch
+
+        mock_lock = MagicMock()
+        mock_lock.acquire.return_value = True
+        with patch("isaac_mcp.tools.sim_lifecycle_tools.get_runtime_lock", return_value=mock_lock):
+            result = start_sim(headless=True)
+        assert result.success is True
+        mock_lock.acquire.assert_called_once_with("in_process")
+
+    def test_shutdown_sim_releases_lock(self):
+        """After shutdown_sim, the lock's release method should have been called."""
+        from unittest.mock import MagicMock, patch
+
+        mock_lock = MagicMock()
+        mock_lock.acquire.return_value = True
+        with patch("isaac_mcp.tools.sim_lifecycle_tools.get_runtime_lock", return_value=mock_lock):
+            start_sim(headless=True)
+            result = shutdown_sim()
+        assert result.success is True
+        mock_lock.release.assert_called_with("in_process")
+
+    def test_start_sim_when_lock_held_returns_runtime_locked(self):
+        """
+        If the RuntimeLock is held by another owner (e.g. a training subprocess),
+        start_sim rolls back the sim and returns RUNTIME_LOCKED.
+        """
+        from unittest.mock import MagicMock, patch
+
+        from isaac_mcp.bridge import sim_app as _sam
+
+        mock_lock = MagicMock()
+        mock_lock.acquire.return_value = False  # lock already held
+        mock_lock.current_owner.return_value = "train_subprocess:42"
+
+        shutdown_called = []
+
+        original_shutdown = _sam.SimAppManager.shutdown
+
+        def tracking_shutdown(self):
+            shutdown_called.append(True)
+            original_shutdown(self)
+
+        with (
+            patch("isaac_mcp.tools.sim_lifecycle_tools.get_runtime_lock", return_value=mock_lock),
+            patch.object(_sam.SimAppManager, "shutdown", tracking_shutdown),
+        ):
+            result = start_sim(headless=True)
+
+        assert result.success is False
+        assert result.error_code == ErrorCodes.RUNTIME_LOCKED
+        # The sim should have been shut down as a rollback
+        assert len(shutdown_called) >= 1

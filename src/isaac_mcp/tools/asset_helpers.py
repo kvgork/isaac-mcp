@@ -6,8 +6,9 @@ Covers: import_urdf, search_usd, generate_3d.
 All heavy imports (omni.importer.urdf, etc.) are lazy.
 Security notes:
 - import_urdf: urdf_path validated against home/$ISAAC_ASSETS_ROOT/tmp allowlist.
-- search_usd: walk depth capped at 5.
-- generate_3d: blocked unless ISAAC_MCP_GEN3D_ENDPOINT env var is set.
+- search_usd: walk depth capped at 5; omniverse:// asset_root rejected (M1).
+- generate_3d: blocked unless ISAAC_MCP_GEN3D_ENDPOINT env var is set;
+               tmp file unlinked on error (M2).
 """
 
 from __future__ import annotations
@@ -123,9 +124,14 @@ def search_usd(
 
     Walks up to 5 directory levels deep. Returns up to max_results matches.
 
+    If asset_root is None, resolves via Isaac Sim's get_assets_root_path().
+    If the resolved root is an omniverse:// URL, returns an error — local
+    filesystem walk does not support Omniverse Nucleus paths (M1 fix).
+
     Args:
         query: Case-insensitive substring to search for in USD file basenames.
         asset_root: Root directory to search (default: Isaac Sim assets root).
+                    Must be a local absolute path; omniverse:// URLs are rejected.
         max_results: Maximum number of results to return (default 25, max 100).
 
     Returns:
@@ -156,7 +162,31 @@ def search_usd(
                 error_code=ErrorCodes.UNKNOWN_ERROR,
                 suggestions=["Provide asset_root explicitly"],
             )
+
+        # M1: if the resolved root is an omniverse:// URL, reject it —
+        # os.path.isdir does not handle Nucleus URLs and would silently fail.
+        if asset_root and asset_root.startswith("omniverse://"):
+            return error_result(
+                "search_usd does not support omniverse:// URLs in v0.1.0; "
+                "pass asset_root with an absolute local path",
+                error_code=ErrorCodes.INVALID_PARAMETER,
+                suggestions=[
+                    "Provide an explicit local asset_root, e.g. asset_root='/home/user/assets'",
+                    "Mount the Nucleus cache locally if you need to search remote assets",
+                ],
+            )
     else:
+        # M1: explicitly-provided omniverse:// root also rejected.
+        if asset_root.startswith("omniverse://"):
+            return error_result(
+                "search_usd does not support omniverse:// URLs in v0.1.0; "
+                "pass asset_root with an absolute local path",
+                error_code=ErrorCodes.INVALID_PARAMETER,
+                suggestions=[
+                    "Provide an absolute local path for asset_root",
+                    "Mount the Nucleus cache locally if you need to search remote assets",
+                ],
+            )
         # Validate provided root
         try:
             validate_safe_file_path(asset_root, "asset_root")
@@ -235,6 +265,8 @@ def generate_3d(
     If the endpoint is configured, it POSTs to the URL with the prompt/image
     and downloads the returned USD file.
 
+    The temporary file is always cleaned up on error (M2 fix).
+
     Args:
         text_prompt: Text description for 3D generation.
         image_url: URL to an image for image-to-3D generation.
@@ -305,14 +337,24 @@ def generate_3d(
                 )
             usd_bytes = resp.read()
 
-        # Save to temp file and load onto stage
-        with tempfile.NamedTemporaryFile(suffix=".usd", delete=False) as tmp:
-            tmp.write(usd_bytes)
-            tmp_path = tmp.name
+        # M2: Save to temp file and load onto stage; always unlink on error.
+        tmp_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".usd", delete=False) as tmp:
+                tmp.write(usd_bytes)
+                tmp_path = tmp.name
 
-        from isaacsim.core.utils.stage import add_reference_to_stage  # noqa: PLC0415
+            from isaacsim.core.utils.stage import add_reference_to_stage  # noqa: PLC0415
 
-        add_reference_to_stage(usd_path=tmp_path, prim_path=dest_prim_path)
+            add_reference_to_stage(usd_path=tmp_path, prim_path=dest_prim_path)
+        except Exception:
+            # Clean up the tmp file if anything went wrong after creation.
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            raise
 
         _logger.info(f"generate_3d succeeded: {dest_prim_path}")
         return success_result(

@@ -30,13 +30,23 @@ def reset_runtime():
     m._runtime = None
 
 
+@pytest.fixture(autouse=True)
+def reset_lock():
+    """Reset the module-level RuntimeLock singleton between tests (H1 fix)."""
+    from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
+    reset_runtime_lock_for_testing()
+    yield
+    reset_runtime_lock_for_testing()
+
+
 @pytest.fixture()
 def mock_lock_free():
-    """RuntimeLock that reports no current owner (free)."""
+    """RuntimeLock singleton that reports no current owner (free) and always acquires."""
     lock = MagicMock()
     lock.current_owner.return_value = None
     lock.acquire.return_value = True
-    with patch("isaac_mcp.tools.lab_env_tools._get_lock", return_value=lock):
+    with patch("isaac_mcp.tools.lab_env_tools.get_runtime_lock", return_value=lock):
         yield lock
 
 
@@ -155,7 +165,7 @@ class TestInstantiateEnv:
         lock = MagicMock()
         lock.current_owner.return_value = "train_subprocess:12345"
 
-        with patch("isaac_mcp.tools.lab_env_tools._get_lock", return_value=lock):
+        with patch("isaac_mcp.tools.lab_env_tools.get_runtime_lock", return_value=lock):
             from isaac_mcp.tools.lab_env_tools import instantiate_env
 
             result = instantiate_env("Isaac-Cartpole-v0")
@@ -169,7 +179,7 @@ class TestInstantiateEnv:
         lock.acquire.return_value = False
         lock.current_owner.side_effect = [None, "in_process"]  # free then locked
 
-        with patch("isaac_mcp.tools.lab_env_tools._get_lock", return_value=lock):
+        with patch("isaac_mcp.tools.lab_env_tools.get_runtime_lock", return_value=lock):
             from isaac_mcp.tools.lab_env_tools import instantiate_env
 
             result = instantiate_env("Isaac-Cartpole-v0")
@@ -261,7 +271,7 @@ class TestEnvClose:
         lock = MagicMock()
         lock.current_owner.return_value = "in_process"
 
-        with patch("isaac_mcp.tools.lab_env_tools._get_lock", return_value=lock):
+        with patch("isaac_mcp.tools.lab_env_tools.get_runtime_lock", return_value=lock):
             from isaac_mcp.tools.lab_env_tools import env_close
 
             result = env_close()
@@ -292,7 +302,7 @@ class TestEnvClose:
         lock = MagicMock()
         lock.current_owner.return_value = None
 
-        with patch("isaac_mcp.tools.lab_env_tools._get_lock", return_value=lock):
+        with patch("isaac_mcp.tools.lab_env_tools.get_runtime_lock", return_value=lock):
             from isaac_mcp.tools.lab_env_tools import env_close
 
             result = env_close()

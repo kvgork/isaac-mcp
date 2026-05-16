@@ -16,8 +16,7 @@ created lazily on first call and reused.
 from __future__ import annotations
 
 from isaac_mcp.bridge.lab_runtime import LabRuntime
-from isaac_mcp.bridge.runtime_lock import RuntimeLock
-from isaac_mcp.config import IsaacMCPSettings
+from isaac_mcp.bridge.runtime_lock import get_runtime_lock
 from isaac_mcp.utils.exceptions import IsaacMCPError
 from isaac_mcp.utils.logger import get_logger
 from isaac_mcp.utils.operation_result import (
@@ -39,11 +38,6 @@ def _get_runtime() -> LabRuntime:
     if _runtime is None:
         _runtime = LabRuntime()
     return _runtime
-
-
-def _get_lock() -> RuntimeLock:
-    settings = IsaacMCPSettings.from_env()
-    return RuntimeLock(settings.lock_path)
 
 
 # ---------------------------------------------------------------------------
@@ -134,7 +128,7 @@ def instantiate_env(
         )
 
     # Check runtime lock — must not proceed if a train subprocess is running
-    lock = _get_lock()
+    lock = get_runtime_lock()
     owner = lock.current_owner()
     if owner is not None and owner.startswith("train_subprocess:"):
         return error_result(
@@ -232,8 +226,9 @@ def env_close() -> OperationResult:
         _runtime.close()
         _runtime = None
 
-        # Release in_process lock
-        lock = _get_lock()
+        # Release in_process lock via the singleton so we release the same fd
+        # that was acquired in instantiate_env.
+        lock = get_runtime_lock()
         owner = lock.current_owner()
         if owner == "in_process":
             lock.release("in_process")

@@ -185,3 +185,49 @@ class TestValidateTaskName:
     def test_wrong_version_format_raises(self):
         with pytest.raises(IsaacMCPError):
             validate_task_name("Isaac-Cartpole-version0")
+
+
+class TestValidateSafeFilePath:
+    """Tests for validate_safe_file_path — M3 fix: train_log_root included in allowlist."""
+
+    def test_home_path_accepted(self, tmp_path):
+        import os
+
+        from isaac_mcp.utils.validators import validate_safe_file_path
+
+        home = os.path.expanduser("~")
+        path = home + "/some/checkpoint.pt"
+        assert validate_safe_file_path(path, "checkpoint") == path
+
+    def test_tmp_path_accepted(self):
+        from isaac_mcp.utils.validators import validate_safe_file_path
+
+        assert validate_safe_file_path("/tmp/myfile.usd", "urdf_path") == "/tmp/myfile.usd"
+
+    def test_traversal_rejected(self):
+        from isaac_mcp.utils.validators import validate_safe_file_path
+
+        with pytest.raises(IsaacMCPError) as exc_info:
+            validate_safe_file_path("/tmp/../etc/passwd", "path")
+        assert exc_info.value.error_code == ErrorCodes.INVALID_PARAMETER
+
+    def test_relative_path_rejected(self):
+        from isaac_mcp.utils.validators import validate_safe_file_path
+
+        with pytest.raises(IsaacMCPError) as exc_info:
+            validate_safe_file_path("relative/path.pt", "checkpoint")
+        assert exc_info.value.error_code == ErrorCodes.INVALID_PARAMETER
+
+    def test_train_log_root_prefix_accepted(self, monkeypatch, tmp_path):
+        """M3 fix: paths under train_log_root should pass validation."""
+
+        from isaac_mcp.utils.validators import validate_safe_file_path
+
+        # Set ISAAC_MCP_TRAIN_LOG_ROOT to a tmp path outside $HOME
+        custom_log_root = str(tmp_path / "custom-logs")
+        monkeypatch.setenv("ISAAC_MCP_TRAIN_LOG_ROOT", custom_log_root)
+
+        # Path under the custom log root should be accepted
+        checkpoint_path = custom_log_root + "/job-abc/model.pt"
+        result = validate_safe_file_path(checkpoint_path, "checkpoint")
+        assert result == checkpoint_path

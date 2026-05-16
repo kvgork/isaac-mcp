@@ -31,9 +31,13 @@ from isaac_mcp.utils.operation_result import ErrorCodes
 
 @pytest.fixture(autouse=True)
 def reset_sim_singleton():
+    from isaac_mcp.bridge.runtime_lock import reset_runtime_lock_for_testing
+
     reset_for_testing()
+    reset_runtime_lock_for_testing()
     yield
     reset_for_testing()
+    reset_runtime_lock_for_testing()
 
 
 @pytest.fixture()
