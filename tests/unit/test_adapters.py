@@ -1,14 +1,21 @@
 """
-Unit tests for P3 MCP adapters.
+Unit tests for MCP adapters (P3 + P4).
 
 Asserts:
-- Correct tool count per adapter (5 + 7 + 6 = 18)
-- All 18 frozen tool names are present
+- Correct tool count per adapter (5 + 7 + 6 + 6 + 6 = 30)
+- All 30 frozen tool names are present (18 sim + 12 lab)
 - JSON schemas have required[] and no unknown fields
+- Total tool count locked at 30
 """
 
 from __future__ import annotations
 
+from isaac_mcp.mcp_protocol.server.adapters.lab_env_adapter import (
+    get_tools as get_lab_env_tools,
+)
+from isaac_mcp.mcp_protocol.server.adapters.lab_train_adapter import (
+    get_tools as get_lab_train_tools,
+)
 from isaac_mcp.mcp_protocol.server.adapters.scene_asset_adapter import (
     get_tools as get_scene_asset_tools,
 )
@@ -17,8 +24,8 @@ from isaac_mcp.mcp_protocol.server.adapters.sim_lifecycle_adapter import (
     get_tools as get_sim_lifecycle_tools,
 )
 
-# The frozen tool name set from the plan
-FROZEN_TOOL_NAMES = {
+# Frozen tool name sets from the plan
+FROZEN_SIM_TOOL_NAMES = {
     "isaac_sim__start",
     "isaac_sim__shutdown",
     "isaac_sim__step",
@@ -38,6 +45,23 @@ FROZEN_TOOL_NAMES = {
     "isaac_sim__attach_imu",
     "isaac_sim__read_imu",
 }
+
+FROZEN_LAB_TOOL_NAMES = {
+    "isaac_lab__list_tasks",
+    "isaac_lab__task_info",
+    "isaac_lab__instantiate_env",
+    "isaac_lab__env_step",
+    "isaac_lab__env_reset",
+    "isaac_lab__env_close",
+    "isaac_lab__train_start",
+    "isaac_lab__train_status",
+    "isaac_lab__train_stop",
+    "isaac_lab__train_list",
+    "isaac_lab__play_start",
+    "isaac_lab__tb_metrics",
+}
+
+FROZEN_TOOL_NAMES = FROZEN_SIM_TOOL_NAMES | FROZEN_LAB_TOOL_NAMES
 
 
 class TestSimLifecycleAdapter:
@@ -166,20 +190,115 @@ class TestSensorAdapter:
             assert callable(tool.handler)
 
 
+class TestLabEnvAdapter:
+    def test_tool_count(self):
+        """Lab env adapter returns exactly 6 tools."""
+        tools = get_lab_env_tools()
+        assert len(tools) == 6
+
+    def test_tool_names(self):
+        expected = {
+            "isaac_lab__list_tasks",
+            "isaac_lab__task_info",
+            "isaac_lab__instantiate_env",
+            "isaac_lab__env_step",
+            "isaac_lab__env_reset",
+            "isaac_lab__env_close",
+        }
+        names = {t.name for t in get_lab_env_tools()}
+        assert names == expected
+
+    def test_task_arg_required_where_expected(self):
+        """task_info and instantiate_env require 'task'; others do not."""
+        tools_by_name = {t.name: t for t in get_lab_env_tools()}
+
+        assert "task" in tools_by_name["isaac_lab__task_info"].parameters["required"]
+        assert "task" in tools_by_name["isaac_lab__instantiate_env"].parameters["required"]
+
+        # list_tasks, env_step, env_reset, env_close have no required task
+        assert "task" not in tools_by_name["isaac_lab__list_tasks"].parameters["required"]
+
+    def test_env_step_requires_actions(self):
+        tools_by_name = {t.name: t for t in get_lab_env_tools()}
+        assert "actions" in tools_by_name["isaac_lab__env_step"].parameters["required"]
+
+    def test_handlers_callable(self):
+        for tool in get_lab_env_tools():
+            assert callable(tool.handler)
+
+    def test_schemas_additional_properties_false(self):
+        for tool in get_lab_env_tools():
+            assert tool.parameters.get("additionalProperties") is False, f"{tool.name}"
+
+
+class TestLabTrainAdapter:
+    def test_tool_count(self):
+        """Lab train adapter returns exactly 6 tools."""
+        tools = get_lab_train_tools()
+        assert len(tools) == 6
+
+    def test_tool_names(self):
+        expected = {
+            "isaac_lab__train_start",
+            "isaac_lab__train_status",
+            "isaac_lab__train_stop",
+            "isaac_lab__train_list",
+            "isaac_lab__play_start",
+            "isaac_lab__tb_metrics",
+        }
+        names = {t.name for t in get_lab_train_tools()}
+        assert names == expected
+
+    def test_train_start_required_fields(self):
+        tools_by_name = {t.name: t for t in get_lab_train_tools()}
+        train_tool = tools_by_name["isaac_lab__train_start"]
+        required = set(train_tool.parameters["required"])
+        assert "task" in required
+        assert "algo" in required
+
+    def test_train_start_algo_enum(self):
+        tools_by_name = {t.name: t for t in get_lab_train_tools()}
+        train_tool = tools_by_name["isaac_lab__train_start"]
+        algo_schema = train_tool.parameters["properties"]["algo"]
+        assert set(algo_schema["enum"]) == {"rsl_rl", "rl_games", "sb3", "skrl"}
+
+    def test_play_start_required_fields(self):
+        tools_by_name = {t.name: t for t in get_lab_train_tools()}
+        play_tool = tools_by_name["isaac_lab__play_start"]
+        required = set(play_tool.parameters["required"])
+        assert "task" in required
+        assert "algo" in required
+        assert "checkpoint" in required
+
+    def test_handlers_callable(self):
+        for tool in get_lab_train_tools():
+            assert callable(tool.handler)
+
+    def test_schemas_additional_properties_false(self):
+        for tool in get_lab_train_tools():
+            assert tool.parameters.get("additionalProperties") is False, f"{tool.name}"
+
+
 class TestAllAdaptersCombined:
-    def test_total_tool_count_18(self):
-        """Total P3 tool count is exactly 18."""
+    def test_total_tool_count_locked(self):
+        """LOCKED: Total tool count must be exactly 30 (18 sim + 12 lab)."""
         total = (
-            len(get_sim_lifecycle_tools()) + len(get_scene_asset_tools()) + len(get_sensor_tools())
+            len(get_sim_lifecycle_tools())
+            + len(get_scene_asset_tools())
+            + len(get_sensor_tools())
+            + len(get_lab_env_tools())
+            + len(get_lab_train_tools())
         )
-        assert total == 18
+        assert total == 30, f"Expected 30 tools total, got {total}"
 
     def test_all_frozen_names_present(self):
-        """All 18 frozen tool names are present across adapters."""
+        """All 30 frozen tool names are present across adapters."""
         all_names = (
             {t.name for t in get_sim_lifecycle_tools()}
             | {t.name for t in get_scene_asset_tools()}
             | {t.name for t in get_sensor_tools()}
+            | {t.name for t in get_lab_env_tools()}
+            | {t.name for t in get_lab_train_tools()}
         )
         missing = FROZEN_TOOL_NAMES - all_names
         assert not missing, f"Missing frozen tools: {missing}"
@@ -190,21 +309,24 @@ class TestAllAdaptersCombined:
             {t.name for t in get_sim_lifecycle_tools()}
             | {t.name for t in get_scene_asset_tools()}
             | {t.name for t in get_sensor_tools()}
+            | {t.name for t in get_lab_env_tools()}
+            | {t.name for t in get_lab_train_tools()}
         )
         extra = all_names - FROZEN_TOOL_NAMES
         assert not extra, f"Unexpected extra tools: {extra}"
 
     def test_adapters_init_extends_adapters_list(self):
-        """ADAPTERS list in __init__ contains 3 callables after P3."""
+        """ADAPTERS list in __init__ contains 5 callables after P3+P4."""
         from isaac_mcp.mcp_protocol.server.adapters import ADAPTERS
 
-        assert len(ADAPTERS) >= 3
+        assert len(ADAPTERS) == 5
 
-    def test_server_registers_all_18(self):
-        """IsaacMCPServer.list_tools() returns all 18 P3 tools."""
+    def test_server_registers_all_30(self):
+        """IsaacMCPServer.list_tools() returns all 30 tools."""
         from isaac_mcp.mcp_protocol.server.server import IsaacMCPServer
 
         server = IsaacMCPServer()
         tool_names = {t["name"] for t in server.list_tools()}
         missing = FROZEN_TOOL_NAMES - tool_names
         assert not missing, f"Server missing tools: {missing}"
+        assert len(tool_names) == 30

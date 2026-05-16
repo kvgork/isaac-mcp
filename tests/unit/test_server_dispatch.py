@@ -55,12 +55,12 @@ class TestInitialize:
 
 
 class TestToolsList:
-    def test_tools_list_returns_18_tools_in_p3(self, server: IsaacMCPServer) -> None:
-        """P3: tools/list returns 18 isaac_sim__* tools."""
+    def test_tools_list_returns_30_tools(self, server: IsaacMCPServer) -> None:
+        """P3+P4: tools/list returns exactly 30 tools (18 sim + 12 lab)."""
         msg = {"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}}
         resp = server.handle_message(msg)
         tools = resp["result"]["tools"]
-        assert len(tools) == 18
+        assert len(tools) == 30
 
     def test_tools_list_id_echoed(self, server: IsaacMCPServer) -> None:
         msg = {"jsonrpc": "2.0", "id": 99, "method": "tools/list", "params": {}}
@@ -72,12 +72,15 @@ class TestToolsList:
         resp = server.handle_message(msg)
         assert resp["jsonrpc"] == "2.0"
 
-    def test_tools_list_all_isaac_sim_namespace(self, server: IsaacMCPServer) -> None:
-        """All P3 tools are in the isaac_sim__ namespace."""
+    def test_tools_list_has_isaac_sim_and_lab_namespaces(self, server: IsaacMCPServer) -> None:
+        """Tools include both isaac_sim__ and isaac_lab__ namespaces."""
         msg = {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {}}
         resp = server.handle_message(msg)
         names = [t["name"] for t in resp["result"]["tools"]]
-        assert all(n.startswith("isaac_sim__") for n in names)
+        sim_tools = [n for n in names if n.startswith("isaac_sim__")]
+        lab_tools = [n for n in names if n.startswith("isaac_lab__")]
+        assert len(sim_tools) == 18
+        assert len(lab_tools) == 12
 
 
 # ---------------------------------------------------------------------------
